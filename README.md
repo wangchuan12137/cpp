@@ -8,4 +8,4 @@
 - [验证记录](ttp_fifo/VERIFICATION.md)
 - [下载源码 ZIP](downloads/ttp_fifo_source.zip)
 
-源码包含 18 个文件。尚未在实际 ARM 目标板上联调，使用范围见验证记录。
+源码包含 19 个文件。尚未在实际 ARM 目标板上联调，使用范围见验证记录。

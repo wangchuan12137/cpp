@@ -52,12 +52,15 @@ threshold 的“100”是当前排队条数，不是启动以来累计成功入�
 create(固定字节数) -> 布局无效
 invalidate()      -> 布局无效，队列清空（可重复）
 set_layout()      -> 再次清空，布局有效
-fill_node(...) × 节点数 -> push(sample_time) -> 下一轮
+fill_node(fifo, time, node, data) × 节点数 -> 下一时间自动提交上一条
+停止采样后 -> push(last_time) 提交最后一条 -> 应用排空
 ```
+
+同一 time 填同一暂存 entry；time 变化时旧 entry 自动入队，然后只清零采样数据区。`cur_entry_valid` 支持所有 u32 时间值，含 0 和 UINT_MAX。未知节点不切换时间，FIFO 满时保留旧 entry 并拒绝新时间的数据。调用者必须检查返回值。最后一条要主动 push，时间必须匹配，不能每轮手动 push 后再依赖自动提交。
 
 布局无效时，数据和查询接口返回错误；只允许 set_layout、invalidate/reset，生命周期操作除外。设置布局失败时不改变调用前状态。如果已先 invalidate，设置失败后仍保持无效。
 
-每次成功 push 达到通知门槛时唤醒 poll 等待者。poll 为水平触发，达到门槛就持续可读。read 不要求达到门槛：有条目就可以读取，方便通知后一直排空；空队列的非阻塞 read 返回 EAGAIN，阻塞 read 等待新条目。
+自动入队或主动 push 达到通知门槛时唤醒 poll 等待者。poll 为水平触发，达到门槛就持续可读。read 不要求达到门槛：有条目就可以读取，方便通知后一直排空；空队列的非阻塞 read 返回 EAGAIN，阻塞 read 等待新条目。
 
 read 返回 `16字节原生头 + 若干完整entry`。原生头为 `generation, entry_bytes, entry_count, reserved=0`，每项 u32。本头只在设备 read 接口使用，不上网络。读取时只在 copy_to_user 全部成功后出队；读锁排除布局切换，防止取得旧大小却读到新布局数据。
 
@@ -100,4 +103,4 @@ make kernel-check KDIR=/your/prepared/kernel/build ARCH=arm64 CROSS_COMPILE=aarc
 
 本实现按指定策略：满后拒绝新入队、保留已排队数据，不覆盖；网络错误后停止继续读取。未实现断网持久化、重连重发或应用层落盘确认。send 成功只表示进入本机 TCP 发送队列，不保证接收应用已保存。
 
-应用正常结束前若要保留尾部数据，先停止采样再主动排空，不等待半满/100 条通知。若改布局时还想丢弃已取出的用户态旧批次，应由双方重置会话；内核 invalidate 只能清空内核队列。
+应用正常结束前若要保留尾部数据，先停止并同步采样、push 最后一个暂存 entry，再主动排空，不等待半满/100 条通知。若改布局时还想丢弃已取出的用户态旧批次，应由双方重置会话；内核 invalidate 只能清空内核队列。

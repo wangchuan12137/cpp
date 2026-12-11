@@ -21,9 +21,12 @@ int ttp_fifo_invalidate(struct ttp_fifo *fifo);
 
 /* IRQ-safe, no sleeping allocation. Supply kernel-resident data.
  * fill_node: 1 copied; 0 unknown ID ignored; negative errno.
- * Single sampling producer: fill all nodes, then push the current sample.
+ * Single producer: equal times collect into one entry; a changed time commits
+ * the old entry. Any u32 time is valid. Unknown nodes never trigger a commit.
+ * push(sample_time) explicitly flushes the last pending entry; time must match.
  */
-int ttp_fifo_fill_node(struct ttp_fifo *fifo, int node_index, const int *data);
+int ttp_fifo_fill_node(struct ttp_fifo *fifo, unsigned int time,
+                       int node_index, const int *data);
 int ttp_fifo_push(struct ttp_fifo *fifo, u32 sample_time);
 
 /* Invalid layout: -ENODATA; poll returns EPOLLERR. */

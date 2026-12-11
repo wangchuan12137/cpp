@@ -22,6 +22,7 @@ struct ttp_fifo {
     struct ttp_fifo_ring ring;
     T_TTP_FIFO_ENTRY layout;
     void *cur_fifo_entry;
+    bool cur_entry_valid;           /* Pending sample, including time 0/U32_MAX. */
     bool layout_valid;
     bool full_warned;              /* One full warning per create/destroy. */
     u32 generation;
@@ -100,6 +101,7 @@ int ttp_fifo_set_layout(struct ttp_fifo *fifo, int node_count,
     old_entry = fifo->cur_fifo_entry;
     fifo->cur_fifo_entry = entry;
     fifo->layout = layout;
+    fifo->cur_entry_valid = false;
     /* Reset again even if invalidate() was just called. No reallocation. */
     ttp_ring_configure(&fifo->ring, fifo->storage,
                         fifo->capacity_bytes, entry_bytes);
@@ -123,6 +125,7 @@ int ttp_fifo_invalidate(struct ttp_fifo *fifo)
     mutex_lock(&fifo->read_lock);
     spin_lock_irqsave(&fifo->lock, flags);
     fifo->layout_valid = false;
+    fifo->cur_entry_valid = false;
     old_entry = fifo->cur_fifo_entry;
     fifo->cur_fifo_entry = NULL;
     memset(&fifo->layout, 0, sizeof(fifo->layout));
@@ -136,18 +139,39 @@ int ttp_fifo_invalidate(struct ttp_fifo *fifo)
     return 0;
 }
 
-int ttp_fifo_fill_node(struct ttp_fifo *fifo, int node_index, const int *data)
+int ttp_fifo_fill_node(struct ttp_fifo *fifo, unsigned int time,
+                       int node_index, const int *data)
 {
     unsigned long flags;
+    bool queued = false, became_ready = false, was_ready;
     int rc;
 
     if (!fifo)
         return -EINVAL;
     spin_lock_irqsave(&fifo->lock, flags);
-    rc = fifo->layout_valid ?
-        ttp_entry_fill(fifo->cur_fifo_entry, &fifo->layout, node_index, data) :
-        -ENODATA;
+    if (!fifo->layout_valid) {
+        rc = -ENODATA;
+        goto unlock;
+    }
+    was_ready = ttp_ring_ready(&fifo->ring);
+    /* Already locked: do not call the public, locking ttp_fifo_push(). */
+    rc = ttp_entry_collect(&fifo->ring, fifo->cur_fifo_entry, &fifo->layout,
+                           &fifo->cur_entry_valid, time, node_index, data,
+                           &queued);
+    if (queued) {
+        became_ready = !was_ready && ttp_ring_ready(&fifo->ring);
+        if (fifo->ring.count == fifo->ring.slots && !fifo->full_warned) {
+            fifo->full_warned = true;
+            fifo->first_full_slots = fifo->ring.slots;
+            schedule_work(&fifo->full_work);
+        }
+    }
+unlock:
     spin_unlock_irqrestore(&fifo->lock, flags);
+    if (queued)
+        wake_up_interruptible(&fifo->data_wait);
+    if (became_ready)
+        wake_up_interruptible(&fifo->event_wait);
     return rc;
 }
 
@@ -165,9 +189,17 @@ int ttp_fifo_push(struct ttp_fifo *fifo, u32 sample_time)
         goto unlock;
     }
     was_ready = ttp_ring_ready(&fifo->ring);
-    ((u32 *)fifo->cur_fifo_entry)[0] = sample_time;
+    if (!fifo->cur_entry_valid) {
+        rc = -ENODATA;
+        goto unlock;
+    }
+    if (((u32 *)fifo->cur_fifo_entry)[0] != sample_time) {
+        rc = -EINVAL;
+        goto unlock;
+    }
     rc = ttp_ring_push(&fifo->ring, fifo->cur_fifo_entry);
     if (!rc) {
+        fifo->cur_entry_valid = false;
         became_ready = !was_ready && ttp_ring_ready(&fifo->ring);
         if (fifo->ring.count == fifo->ring.slots && !fifo->full_warned) {
             fifo->full_warned = true;

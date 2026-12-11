@@ -163,7 +163,7 @@ if (server->fifo_fd >= 0)
 /* 再执行原有 close socket / modbus_free / modbus_mapping_free 等。 */
 ```
 
-正常计划停止时，先协调停止采样，再调用 `ttp_bulk_begin_drain()` 排空剩余队列，发送最后一个批次完成后再关 socket。否则低于通知门槛的尾部条目会留在 FIFO 中。客户端使用 recv()==0 识别整个上报过程结束；此协议没有额外结束帧。
+正常计划停止时，先协调驱动停止并同步采样，并在驱动中用 `ttp_fifo_push(fifo, last_time)` 提交最后一条暂存 entry（队列满则由应用先读取、再重试），再调用 `ttp_bulk_begin_drain()` 排空剩余队列，发送最后一个批次完成后再关 socket。否则低于通知门槛的尾部条目会留在 FIFO 中。客户端使用 recv()==0 识别整个上报过程结束；此协议没有额外结束帧。
 
 日志写到 stderr；如果需要从设备串口输出，把应用 stderr 指向实际串口或 `/dev/console`，具体由设备服务启动方式决定。
 

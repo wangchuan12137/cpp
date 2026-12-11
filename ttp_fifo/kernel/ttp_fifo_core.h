@@ -139,6 +139,46 @@ static inline int ttp_ring_push(struct ttp_fifo_ring *ring, const void *entry)
     return 0;
 }
 
+/* Caller holds the FIFO lock. Unknown nodes and invalid inputs do not switch
+ * samples. A failed enqueue preserves the pending entry and rejects new data.
+ */
+static inline int ttp_entry_collect(struct ttp_fifo_ring *ring, void *entry,
+                                    const T_TTP_FIFO_ENTRY *layout,
+                                    bool *pending, ttp_u32 time, int node_id,
+                                    const int *data, bool *queued)
+{
+    ttp_u32 *words = entry;
+    size_t header_bytes;
+    int i, rc;
+
+    *queued = false;
+    for (i = 0; i < layout->node_count; ++i)
+        if (layout->node_index[i] == node_id)
+            break;
+    if (i == layout->node_count)
+        return 0;
+    if (layout->buffer_capacity[i] && !data)
+        return -EINVAL;
+
+    if (*pending && words[0] != time) {
+        rc = ttp_ring_push(ring, entry);
+        if (rc)
+            return rc;
+        *queued = true;
+        *pending = false;
+    }
+    if (!*pending) {
+        header_bytes = (2 + 2 * (size_t)layout->node_count) * sizeof(int);
+        memset((unsigned char *)entry + header_bytes, 0,
+               ring->entry_bytes - header_bytes);
+        words[0] = time;
+    }
+    rc = ttp_entry_fill(entry, layout, node_id, data);
+    if (rc > 0)
+        *pending = true;
+    return rc;
+}
+
 /* Called only after a read has successfully copied a reserved head snapshot.
  * Producers may have appended records since the snapshot was taken. */
 static inline void ttp_ring_commit_read(struct ttp_fifo_ring *ring, size_t count)

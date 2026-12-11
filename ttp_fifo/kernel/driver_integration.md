@@ -58,26 +58,38 @@ if (rc)
 ```c
 int rc;
 
-rc = ttp_fifo_fill_node(g_ttp_fifo, 1, node1_data);
+rc = ttp_fifo_fill_node(g_ttp_fifo, sample_time, 1, node1_data);
 if (rc < 0)
     return rc;
-rc = ttp_fifo_fill_node(g_ttp_fifo, 2, node2_data);
+rc = ttp_fifo_fill_node(g_ttp_fifo, sample_time, 2, node2_data);
 if (rc < 0)
     return rc;
-rc = ttp_fifo_fill_node(g_ttp_fifo, 3, node3_data);
+rc = ttp_fifo_fill_node(g_ttp_fifo, sample_time, 3, node3_data);
 if (rc < 0)
     return rc;
 
-rc = ttp_fifo_push(g_ttp_fifo, sample_time);
+/* 每轮不再手动 push；下一轮的第一个有效节点会提交上一轮。 */
 ```
 
 `sample_time` 是调用者提供的 32 位值，单位由你的采样系统约定。这里没有额外加入序列号字段。
 
-`fill_node` 返回 1 表示已复制，0 表示节点不在列表中并忽略，负数表示错误。调用者必须保证 data 指向至少对应 capacity 个有效 int；这个两参数接口本身无法检测源数组实际长度。
+`fill_node` 返回 1 表示已复制，0 表示节点不在列表中并忽略，负数表示错误。调用者必须保证 data 指向至少对应 capacity 个有效 int；接口本身无法检测源数组实际长度。
 
-`fill_node/push` 不分配内存、不休眠，可以从 IRQ 调用。二者各自加锁，但一次采样的多次 fill 加一次 push 仍需由**一个生产者顺序调用**。布局变化也要和这个采样序列协调。大数据复制会占用关中断时间，推荐在采样工作线程/线程化 IRQ 中执行。
+`fill_node/push` 不分配内存、不休眠，可以从 IRQ 调用。二者各自加锁，一次采样的多次 fill 必须由**一个生产者顺序调用**，同一轮传相同 sample_time，不能交错提交不同轮数据。布局变化也要和这个采样序列协调。大数据复制会占用关中断时间，推荐在采样工作线程/线程化 IRQ 中执行。
 
-暂存 entry 首次设置时清零；push 后保留内容，因此每轮应填充全部需要更新的节点，未填节点保留上次值。
+使用 `cur_entry_valid` 区分暂存 entry 是否有未提交的数据，不使用时间哨兵，`0` 和 `UINT_MAX` 都是有效时间。首次填充不入队空 entry；时间与当前暂存 entry 不同才自动入队旧 entry，再清空采样数据区并开始新 entry。布局元数据保留，新一轮未填节点的数据为零。同一时间重复填同一节点会覆盖该节点数据。
+
+未知节点和无效数据指针不触发时间切换。自动入队失败时保留旧 entry，新节点数据未接受；调用者检查错误后决定重试或停止。时间只比较相等，不判断递增，所以旧时间迟到也会触发切换。
+
+停止并同步采样后，必须主动提交最后一个时间的暂存 entry，再让应用排空：
+
+```c
+rc = ttp_fifo_push(g_ttp_fifo, last_sample_time);
+if (rc)
+    return rc;
+```
+
+传入时间必须与当前暂存 entry 相同，不同返回 `-EINVAL`；没有待提交 entry 返回 `-ENODATA`。成功提交后清除 `cur_entry_valid`，下次 fill 不会重复提交。满时返回 `-ENOSPC`，保留暂存 entry，可以在应用读走数据后重试。布局失效/重设会清除暂存标志和旧队列。
 
 队列满时返回 `-ENOSPC`，不覆盖旧数据。首次成功入队使队列变满时，只排队打印一次内核警告；后续满队列不反复打印。这个“一次”按 create/destroy 生命周期计算，重置不清除此打印标志。打印通过工作队列执行，避免在 IRQ 内直接输出串口。能否在串口看到取决于内核 console 配置。
 
