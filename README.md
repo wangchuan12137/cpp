@@ -1,4 +1,14 @@
-# TTP FIFO 与 TCP 批量上报
+# TTP 测试与数据采集
+
+## MinGW slot4 收发仿真
+
+模拟 10 ms RTOS 任务访问 FPGA 收发 RAM，检查 64 位原子读写、读清除和跨周期分帧。
+
+- [完整 ZIP，含源码、Windows x86 / x64 程序、单次和批量 CSV 及报告](downloads/ttp_slot4_mingw.zip)
+- [仿真说明与宏参数](ttp_slot4/README.md)
+- [82 组批量测试报告](ttp_slot4/samples/batch_report.md)
+
+## TTP FIFO 与 TCP 批量上报
 
 包含 Linux 内核 FIFO 源码、驱动接入代码、用户态批量发送辅助库和测试。
 

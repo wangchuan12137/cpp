@@ -1,0 +1,6 @@
+/bin/
+/*.exe
+/single.csv
+/batch.csv
+/batch_report.md
+/tests/__pycache__/
