@@ -42,12 +42,15 @@ static bool finish_file(FILE *fp, const char *path)
     return !failed;
 }
 
+#include "atomic_stats.c"
+
 static bool write_csv(const Run *runs, size_t count, const char *path)
 {
     FILE *fp = fopen(path, "w");
     if (!fp) { perror(path); return false; }
     fputs("case,event,index,cluster,round,slot,time_us,start_tick,end_tick,"
-          "cut_blocks,cpu_wait_ticks,fpga_wait_ticks,kind,valid_bytes,min_tx,max_tx", fp);
+          "cut_blocks,cpu_wait_ticks,fpga_wait_ticks,kind,valid_bytes,min_tx,max_tx,"
+          "release_tick,inject_delay_ticks,target_cut", fp);
     for (unsigned i = 0; i < WORDS; ++i) fprintf(fp, ",w%02u", i);
     fputc('\n', fp);
     for (size_t n = 0; n < count; ++n) {
@@ -63,6 +66,8 @@ static bool write_csv(const Run *runs, size_t count, const char *path)
             if (info.valid)
                 fprintf(fp, "%" PRIu64 ",%" PRIu64, info.min_tag - 1, info.max_tag - 1);
             else fputc(',', fp);
+            fprintf(fp, ",%" PRIu64 ",%" PRIu64 ",%u", row->release,
+                    row->time - row->release, row->target_cut);
             for (unsigned i = 0; i < WORDS; ++i)
                 fprintf(fp, ",%08" PRIX32, get_word(&row->frame, i));
             fputc('\n', fp);
@@ -72,7 +77,7 @@ static bool write_csv(const Run *runs, size_t count, const char *path)
 }
 
 typedef struct {
-    size_t writes, reads, tx_cuts, rx_cuts;
+    size_t writes, reads, tx_cuts, rx_cuts, tx_injected, rx_injected;
     size_t bus[KINDS], rx[KINDS], hidden_bus, hidden_rx;
     size_t observed;
     Tick min_delay, max_delay;
@@ -88,6 +93,7 @@ static Stats summarize(const Run *r)
         if (row->event == TX_WRITE) {
             ++s.writes;
             s.tx_cuts += split;
+            s.tx_injected += row->target_cut != 0;
             continue;
         }
         const Info info = inspect(&row->frame);
@@ -99,6 +105,7 @@ static Stats summarize(const Run *r)
         }
         ++s.reads;
         s.rx_cuts += split;
+        s.rx_injected += row->target_cut != 0;
         ++s.rx[info.kind];
         s.hidden_rx += hidden;
         if (info.kind == FULL) {
@@ -123,7 +130,7 @@ static void counts(FILE *fp, const size_t by_kind[KINDS])
 }
 
 /* 报告中的中文使用 C11 u8 字符串，避免受 -fexec-charset=gbk 影响。 */
-/* 单次写入场景只有状态 0 和 FF，按地址顺序列出连续区域。 */
+/* 按地址顺序列出连续区域。 */
 static void regions(FILE *fp, const Frame *frame)
 {
     unsigned begin = 0;
@@ -131,8 +138,9 @@ static void regions(FILE *fp, const Frame *frame)
         unsigned end = begin + 1;
         while (end < BLOCKS && frame->data[end] == frame->data[begin]) ++end;
         if (begin) fputs(" + ", fp);
-        fprintf(fp, "%s %u B", frame->data[begin] == UINT64_MAX ? "FF" : u8"有效",
-                (end - begin) * 8);
+        if (frame->data[begin] == UINT64_MAX) fputs("FF", fp);
+        else fprintf(fp, "%08" PRIX32, (uint32_t)frame->data[begin]);
+        fprintf(fp, " %u B", (end - begin) * 8);
         begin = end;
     }
 }
@@ -164,6 +172,38 @@ static void once_examples(FILE *fp, const Run *runs, size_t count)
     }
 }
 
+static void injection_examples(FILE *fp, const Run *r, const Stats *s)
+{
+    const char *modes[] = {u8"关闭", u8"发送", u8"接收", u8"发送与接收交替"};
+    const uint32_t first = INJECT_FIRST;
+    uint64_t planned = first >= r->cfg.clusters ? 0 :
+                       1 + (r->cfg.clusters - 1 - first) / INJECT_EVERY;
+    fprintf(fp, u8"\n\n## 冲突注入\n\n从 cluster %" PRIu32 u8" 开始，每隔 %" PRIu32
+            u8" 个周期注入一次，模式为%s，切点参数为 %u（0 表示轮换）。"
+            u8"计划 %" PRIu64 u8" 次，实际发送 %zu 次、接收 %zu 次。"
+            u8"只在当次任务能按期完成时延后访问。CSV 中 target_cut 非零表示主动注入，"
+            u8"cut_blocks 为实际仲裁切点。切分可能因两次状态值相同而不可见。",
+            first, (uint32_t)INJECT_EVERY, modes[r->cfg.inject], (unsigned)INJECT_CUT,
+            planned, s->tx_injected, s->rx_injected);
+    if (!s->rx[PARTIAL] && !s->rx[MIXED]) return;
+    fputs(u8"\n\n以下显示前 12 次部分帧及前 12 次混合帧。时间为实际开始读 RAM 的时刻。"
+          u8"数据按低地址到高地址排列，每段给出十六进制字值和字节数。\n\n"
+          u8"| 读序号 | cluster | 时间 ms | 分类 | 数据分布 |\n"
+          "|---:|---:|---:|:---|:---|\n", fp);
+    unsigned shown[KINDS] = {0};
+    for (size_t i = 0; i < r->used; ++i) {
+        const Record *row = &r->rows[i];
+        if (row->event != RX_READ) continue;
+        Kind kind = inspect(&row->frame).kind;
+        if ((kind != PARTIAL && kind != MIXED) || shown[kind] >= 12) continue;
+        ++shown[kind];
+        fprintf(fp, "| %" PRIu64 " | %" PRIu32 " | %.6f | %s | ",
+                row->index, row->cluster, us(row->time)/1000, kind_name[kind]);
+        regions(fp, &row->frame);
+        fputs(" |\n", fp);
+    }
+}
+
 static bool write_report(const Run *runs, size_t count, const char *path)
 {
     FILE *fp = fopen(path, "w");
@@ -172,9 +212,9 @@ static bool write_report(const Run *runs, size_t count, const char *path)
     const Stats baseline = summarize(&runs[0]);
     fprintf(fp, u8"# TTP slot4 收发仿真报告\n\n"
             u8"共 %zu 组，每组 %" PRIu32 u8" 个集群周期，每周期 16 ms。"
-            u8"基准任务周期 %.3f ms，状态每 %" PRIu32 u8" 次写入更新，"
+            u8"主用例任务周期 %.3f ms，状态每 %" PRIu32 u8" 次写入更新，"
             u8"发送和接收任务初相分别为 %.6f 和 %.6f us。"
-            u8"基准写入次数上限为 %" PRIu64 u8"（0 表示持续写入）。\n\n"
+            u8"主用例写入次数上限为 %" PRIu64 u8"（0 表示持续写入）。\n\n"
             u8"FPGA 在 slot3 内 %u us、slot5 内 %u us 请求搬运。"
             u8"每次 CPU 访问 200 字节需 %.6f us，FPGA 搬运需 %.6f us，"
             u8"均未计等待。每块 8 字节，正在操作的块优先完成，随后 FPGA 独占该 RAM。\n\n",
@@ -182,18 +222,21 @@ static bool write_report(const Run *runs, size_t count, const char *path)
             us(c->tx_start), us(c->rx_start), c->limit,
             (unsigned)TX_DMA_OFFSET_US, (unsigned)RX_DMA_OFFSET_US,
             us(BLOCKS * CPU_BLOCK), us(DMA_TIME));
-    fprintf(fp, u8"## 基准结果\n\n"
+    fprintf(fp, u8"## 主用例 %s\n\n"
             u8"Node1 写入 %zu 次，Node2 读取 %zu 次。"
             u8"读到完整同值 %zu 次、全 FF %zu 次、部分 FF %zu 次、新旧值混合 %zu 次。"
             u8"其中 %zu 次完整同值读来自多次写入。",
-            baseline.writes, baseline.reads, baseline.rx[FULL], baseline.rx[FF],
+            c->name, baseline.writes, baseline.reads, baseline.rx[FULL], baseline.rx[FF],
             baseline.rx[PARTIAL], baseline.rx[MIXED], baseline.hidden_rx);
     if (baseline.reads)
         fprintf(fp, u8"完整同值占读取次数的 %.2f%%。", 100.0 * (double)baseline.rx[FULL] / (double)baseline.reads);
     if (baseline.observed)
         fprintf(fp, u8"共完整观察到 %zu 个不同状态，首次完整读出的延迟范围为 %.3f 至 %.3f ms。",
                 baseline.observed, us(baseline.min_delay) / 1000, us(baseline.max_delay) / 1000);
-    once_examples(fp, runs, count);
+    if (c->inject) injection_examples(fp, runs, &baseline);
+    block_table(fp, runs);
+    state_table(fp, runs);
+    if (count > 1) once_examples(fp, runs, count);
     fputs(u8"\n## 分组结果\n\n"
           u8"总线和接收两列按 **完整同值 / 全 FF / 部分 FF / 新旧值混合** 计数。"
           u8"切分指 CPU 在第 1 至 24 块之后被 FPGA 打断。"
@@ -212,15 +255,15 @@ static bool write_report(const Run *runs, size_t count, const char *path)
         else fputs(u8"—", fp);
         fputs(" |\n", fp);
     }
-    fputs(u8"\n## 读表与调度建议\n\n"
-          u8"- periodic 是宏配置的基准。aligned_16ms 在 slot0 写、slot6 读。"
+    if (count > 1) fputs(u8"\n## 读表与调度建议\n\n"
+          u8"- periodic 是关闭主动注入的对照。aligned_16ms 在 slot0 写、slot6 读。"
           u8"其余 16ms 组在发送端、接收端或两端的第 7 块内触发争用。"
           u8"这些对照组保持每次状态变化所需的写入次数，因此状态保持时长随周期改变。\n"
           u8"- once 组只写一次。before 和 after 分别在搬运前完成写入、搬运后开始写入。"
           u8"tx_07、tx_08 分别在 56、64 字节处切分，接收端在 slot6 读取。"
           u8"rx_07 先读旧的 56 字节，再读新的 144 字节，10 ms 后再读。"
           u8"至少观察两个集群周期才能看到跨周期的互补数据。\n"
-          u8"- scan 各组使用基准任务周期持续运行。编号是第一次目标搬运前完成的 8 字节块数，"
+          u8"- scan 各组使用主用例任务周期持续运行。编号是第一次目标搬运前完成的 8 字节块数，"
           u8"tx、rx、both 分别调整发送、接收和两端初相。定向扫描不代表实际碰撞概率。\n"
           u8"- 延迟从状态首次发布的任务释放时刻算到首次完整同值读取结束。"
           u8"仅统计已完整读到的状态。初始空读、读清后的再次读取和末尾尚未送达的数据不能直接算作丢包。\n"
@@ -231,28 +274,29 @@ static bool write_report(const Run *runs, size_t count, const char *path)
     return finish_file(fp, path);
 }
 
-static bool output_results(const Run *runs, size_t count, bool batch, bool print_rx)
+static bool output_results(const Run *runs, size_t count, bool batch, bool print_rx, FILE *log)
 {
     const char *csv = batch ? "batch.csv" : "single.csv";
-    if (!write_csv(runs, count, csv)) return false;
-    if (batch && !write_report(runs, count, "batch_report.md")) return false;
-    if (print_rx) {
-        for (size_t i = 0; i < count; ++i) {
-            for (size_t j = 0; j < runs[i].used; ++j) {
-                const Record *row = &runs[i].rows[j];
-                if (row->event != RX_READ) continue;
-                printf("[%s] t=%.6f us cluster=%" PRIu32 " round=%u slot=%u %s",
-                       runs[i].cfg.name, us(row->time), row->cluster, row->round,
-                       row->slot, kind_name[inspect(&row->frame).kind]);
-                for (unsigned k = 0; k < WORDS; ++k)
-                    printf(" %08" PRIX32, get_word(&row->frame, k));
-                putchar('\n');
-            }
+    const char *atomic = batch ? "batch_atomic.csv" : "single_atomic.csv";
+    const char *report = batch ? "batch_report.md" : "single_report.md";
+    if (!write_csv(runs, count, csv) || !write_atomic_csv(runs, count, atomic) ||
+        !write_report(runs, count, report)) return false;
+    const Stats s = summarize(&runs[0]);
+    fprintf(log, "%s RX: %zu reads, FULL=%zu FF=%zu PARTIAL=%zu MIXED=%zu\n",
+            runs[0].cfg.name, s.reads, s.rx[FULL], s.rx[FF], s.rx[PARTIAL], s.rx[MIXED]);
+    fprintf(log, "Saved %zu case(s) to %s, %s and %s\n", count, csv, atomic, report);
+    if (!print_rx) return true;
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t j = 0; j < runs[i].used; ++j) {
+            const Record *row = &runs[i].rows[j];
+            if (row->event != RX_READ) continue;
+            fprintf(log, "[%s] t=%.6f us cluster=%" PRIu32 " round=%u slot=%u cut=%d %s",
+                    runs[i].cfg.name, us(row->time), row->cluster, row->round, row->slot,
+                    row->cut, kind_name[inspect(&row->frame).kind]);
+            for (unsigned k = 0; k < WORDS; ++k)
+                fprintf(log, " %08" PRIX32, get_word(&row->frame, k));
+            fputc('\n', log);
         }
     }
-    const Stats s = summarize(&runs[0]);
-    printf("periodic RX: %zu reads, FULL=%zu FF=%zu PARTIAL=%zu MIXED=%zu\n",
-           s.reads, s.rx[FULL], s.rx[FF], s.rx[PARTIAL], s.rx[MIXED]);
-    printf("Saved %zu case(s) to %s%s\n", count, csv, batch ? " and batch_report.md" : "");
     return true;
 }

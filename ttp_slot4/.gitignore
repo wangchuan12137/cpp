@@ -4,3 +4,8 @@
 /batch.csv
 /batch_report.md
 /tests/__pycache__/
+/*.log
+/single_report.md
+/single_atomic.csv
+/batch_atomic.csv
+/usage.txt

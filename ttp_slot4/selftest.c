@@ -135,7 +135,19 @@ static bool self_test(void)
     const Record *last = test_row(&r, RX_READ, 0);
     CHECK(last && last->end == CYCLE - 1 + BLOCKS * CPU_BLOCK);
     free(r.rows);
-    puts("PASS: 64-bit arbitration, RAM clearing, split frames, periodic tasks and boundaries.");
+    r.rows = NULL;
+    BlockStats a = {0};
+    for (unsigned i = 0; i < 4; ++i) observe_pair(&a, 0);
+    observe_pair(&a, UINT64_MAX);
+    observe_pair(&a, UINT64_C(0x100000001));
+    CHECK(a.reads == 6 && a.valid == 5 && a.ff == 1 && a.repeats == 3 && a.steps == 1);
+    CHECK(!strcmp(verdict(&a), "PASS"));
+    observe_pair(&a, UINT64_C(0xffffffff00000001));
+    observe_pair(&a, UINT64_C(0x400000004));
+    observe_pair(&a, 0);
+    CHECK(a.torn == 1 && a.gaps == 1 && a.skipped == 2 && a.backwards == 1);
+    CHECK(!strcmp(verdict(&a), "FAIL"));
+    fputs("PASS: arbitration, RAM clearing, split frames, periodic tasks and atomic statistics.\n", stderr);
     return true;
 #undef CHECK
 }

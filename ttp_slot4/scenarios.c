@@ -1,13 +1,7 @@
 /* 默认周期、16 ms 对照和单帧试验共 10 组，另外扫描每个内部切分点。 */
-enum { MAX_RUNS = 10 + 3 * (BLOCKS - 1) };
+enum { MAX_RUNS = 11 + 3 * (BLOCKS - 1) };
 
 static Tick ns_ticks(uint64_t ns) { return (ns * TICKS_US + 500) / 1000; }
-
-/* 让 FPGA 请求落在第 k 个块的中间，验证它会等到该块完成。 */
-static Tick before_dma(Tick request, unsigned k)
-{
-    return request - k * CPU_BLOCK + CPU_BLOCK / 2;
-}
 
 static Config scenario(const char *name, Tick period, Tick tx, Tick rx, uint64_t limit)
 {
@@ -18,14 +12,20 @@ static Config scenario(const char *name, Tick period, Tick tx, Tick rx, uint64_t
     return c;
 }
 
-static size_t build_cases(Run runs[], bool batch)
+static size_t build_cases(Run runs[], bool batch, unsigned inject)
 {
     const Tick period = (Tick)TASK_PERIOD_US * TICKS_US;
     const Tick safe_rx = 6 * SLOT_TIME;
     const Tick tx7 = before_dma(TX_AT, 7), rx7 = before_dma(RX_AT, 7);
     size_t n = 0;
-    runs[n++].cfg = scenario("periodic", period, ns_ticks(TX_PHASE_NS),
-                             ns_ticks(RX_PHASE_NS), TX_WRITE_LIMIT);
+    Config base = scenario("periodic", period, ns_ticks(TX_PHASE_NS),
+                           ns_ticks(RX_PHASE_NS), TX_WRITE_LIMIT);
+    if (inject) {
+        runs[n].cfg = base;
+        strcpy(runs[n].cfg.name, "injected");
+        runs[n++].cfg.inject = inject;
+    }
+    if (!inject || batch) runs[n++].cfg = base;
     if (!batch) return n;
 
     runs[n++].cfg = scenario("aligned_16ms", CYCLE, 0, safe_rx, 0);

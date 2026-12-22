@@ -6,7 +6,8 @@
 
 - [完整 ZIP，含源码、Windows x86 / x64 程序、单次和批量 CSV 及报告](downloads/ttp_slot4_mingw.zip)
 - [仿真说明与宏参数](ttp_slot4/README.md)
-- [82 组批量测试报告](ttp_slot4/samples/batch_report.md)
+- [冲突注入与 25 组原子消息统计](ttp_slot4/samples/single_report.md)
+- [83 组批量测试报告](ttp_slot4/samples/batch_report.md)
 
 ## TTP FIFO 与 TCP 批量上报
 
