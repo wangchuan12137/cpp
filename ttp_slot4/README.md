@@ -32,6 +32,12 @@ ttp_slot4.exe --batch --quiet
 | `--quiet` | 省略控制台逐次打印，仍然保存全部结果 |
 | `--self-test` | 只执行内置断言，失败时返回非零退出码 |
 
+## VS Code 编译与字符编码
+
+用 VS Code 打开包含 `main.c` 的 `ttp_slot4` 文件夹，按 `Ctrl+Shift+B`。随包的 `.vscode/tasks.json` 始终编译 `main.c`，即使当前编辑的是 `output.c`。如系统 PATH 中没有 MinGW，请将任务的 `command` 改为本机 `gcc.exe` 的完整路径，JSON 中可以使用正斜杠。
+
+源文件请保存为 UTF-8。旧版报告中的微秒符号 `µ`（U+00B5）无法用 GBK 表示，GCC 可能在整段字符串的末行报 `converting to execution character set`。本版用 ASCII 的 `us` 表示微秒，并使用 C11 的 `u8` 字符串保持中文 Markdown 报告为 UTF-8。已有项目可以保留 `-fexec-charset=gbk` 并替换 `output.c`，也可以使用随包的 UTF-8 构建任务。
+
 ## 默认运行能观察到什么
 
 默认记录 100 个集群周期，共 1.6 s。每 10 ms 释放一次收发任务。发送任务 0 至 9 写 50 个 0，任务 10 至 19 写 50 个 1，依此类推。两端都从 0 ms 开始，不查询 slot。每个周期只有一帧经过 slot4。

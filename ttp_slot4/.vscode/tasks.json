@@ -1,0 +1,29 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "TTP slot4 - Build main.c",
+            "type": "process",
+            "command": "gcc.exe",
+            "args": [
+                "-std=c11",
+                "-g",
+                "-Wall",
+                "-Wextra",
+                "-finput-charset=UTF-8",
+                "-fexec-charset=UTF-8",
+                "main.c",
+                "-o",
+                "ttp_slot4.exe"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": ["$gcc"],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        }
+    ]
+}

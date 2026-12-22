@@ -122,6 +122,7 @@ static void counts(FILE *fp, const size_t by_kind[KINDS])
             by_kind[PARTIAL], by_kind[MIXED]);
 }
 
+/* 报告中的中文使用 C11 u8 字符串，避免受 -fexec-charset=gbk 影响。 */
 /* 单次写入场景只有状态 0 和 FF，按地址顺序列出连续区域。 */
 static void regions(FILE *fp, const Frame *frame)
 {
@@ -130,7 +131,7 @@ static void regions(FILE *fp, const Frame *frame)
         unsigned end = begin + 1;
         while (end < BLOCKS && frame->data[end] == frame->data[begin]) ++end;
         if (begin) fputs(" + ", fp);
-        fprintf(fp, "%s %u B", frame->data[begin] == UINT64_MAX ? "FF" : "有效",
+        fprintf(fp, "%s %u B", frame->data[begin] == UINT64_MAX ? "FF" : u8"有效",
                 (end - begin) * 8);
         begin = end;
     }
@@ -138,10 +139,10 @@ static void regions(FILE *fp, const Frame *frame)
 
 static void once_examples(FILE *fp, const Run *runs, size_t count)
 {
-    fputs("\n\n## 仅写一次时的数据分布\n\n"
-          "每格按从低地址到高地址排列。有效字节的值均为 0。"
-          "两个读数按任务顺序排列，可能在同一集群周期内。\n\n"
-          "| 用例 | 第 1 帧总线 | 第 2 帧总线 | 第 1 次读 | 第 2 次读 |\n"
+    fputs(u8"\n\n## 仅写一次时的数据分布\n\n"
+          u8"每格按从低地址到高地址排列。有效字节的值均为 0。"
+          u8"两个读数按任务顺序排列，可能在同一集群周期内。\n\n"
+          u8"| 用例 | 第 1 帧总线 | 第 2 帧总线 | 第 1 次读 | 第 2 次读 |\n"
           "|:---|:---|:---|:---|:---|\n", fp);
     for (size_t n = 0; n < count; ++n) {
         const Run *r = &runs[n];
@@ -157,7 +158,7 @@ static void once_examples(FILE *fp, const Run *runs, size_t count)
                 fputs(" |", fp);
                 ++shown;
             }
-            for (; shown < 2; ++shown) fputs(" — |", fp);
+            for (; shown < 2; ++shown) fputs(u8" — |", fp);
         }
         fputc('\n', fp);
     }
@@ -169,35 +170,35 @@ static bool write_report(const Run *runs, size_t count, const char *path)
     if (!fp) { perror(path); return false; }
     const Config *c = &runs[0].cfg;
     const Stats baseline = summarize(&runs[0]);
-    fprintf(fp, "# TTP slot4 收发仿真报告\n\n"
-            "共 %zu 组，每组 %" PRIu32 " 个集群周期，每周期 16 ms。"
-            "基准任务周期 %.3f ms，状态每 %" PRIu32 " 次写入更新，"
-            "发送和接收任务初相分别为 %.6f 和 %.6f µs。"
-            "基准写入次数上限为 %" PRIu64 "（0 表示持续写入）。\n\n"
-            "FPGA 在 slot3 内 %u µs、slot5 内 %u µs 请求搬运。"
-            "每次 CPU 访问 200 字节需 %.6f µs，FPGA 搬运需 %.6f µs，"
-            "均未计等待。每块 8 字节，正在操作的块优先完成，随后 FPGA 独占该 RAM。\n\n",
+    fprintf(fp, u8"# TTP slot4 收发仿真报告\n\n"
+            u8"共 %zu 组，每组 %" PRIu32 u8" 个集群周期，每周期 16 ms。"
+            u8"基准任务周期 %.3f ms，状态每 %" PRIu32 u8" 次写入更新，"
+            u8"发送和接收任务初相分别为 %.6f 和 %.6f us。"
+            u8"基准写入次数上限为 %" PRIu64 u8"（0 表示持续写入）。\n\n"
+            u8"FPGA 在 slot3 内 %u us、slot5 内 %u us 请求搬运。"
+            u8"每次 CPU 访问 200 字节需 %.6f us，FPGA 搬运需 %.6f us，"
+            u8"均未计等待。每块 8 字节，正在操作的块优先完成，随后 FPGA 独占该 RAM。\n\n",
             count, c->clusters, us(c->tx_period) / 1000, c->change,
             us(c->tx_start), us(c->rx_start), c->limit,
             (unsigned)TX_DMA_OFFSET_US, (unsigned)RX_DMA_OFFSET_US,
             us(BLOCKS * CPU_BLOCK), us(DMA_TIME));
-    fprintf(fp, "## 基准结果\n\n"
-            "Node1 写入 %zu 次，Node2 读取 %zu 次。"
-            "读到完整同值 %zu 次、全 FF %zu 次、部分 FF %zu 次、新旧值混合 %zu 次。"
-            "其中 %zu 次完整同值读来自多次写入。",
+    fprintf(fp, u8"## 基准结果\n\n"
+            u8"Node1 写入 %zu 次，Node2 读取 %zu 次。"
+            u8"读到完整同值 %zu 次、全 FF %zu 次、部分 FF %zu 次、新旧值混合 %zu 次。"
+            u8"其中 %zu 次完整同值读来自多次写入。",
             baseline.writes, baseline.reads, baseline.rx[FULL], baseline.rx[FF],
             baseline.rx[PARTIAL], baseline.rx[MIXED], baseline.hidden_rx);
     if (baseline.reads)
-        fprintf(fp, "完整同值占读取次数的 %.2f%%。", 100.0 * (double)baseline.rx[FULL] / (double)baseline.reads);
+        fprintf(fp, u8"完整同值占读取次数的 %.2f%%。", 100.0 * (double)baseline.rx[FULL] / (double)baseline.reads);
     if (baseline.observed)
-        fprintf(fp, "共完整观察到 %zu 个不同状态，首次完整读出的延迟范围为 %.3f 至 %.3f ms。",
+        fprintf(fp, u8"共完整观察到 %zu 个不同状态，首次完整读出的延迟范围为 %.3f 至 %.3f ms。",
                 baseline.observed, us(baseline.min_delay) / 1000, us(baseline.max_delay) / 1000);
     once_examples(fp, runs, count);
-    fputs("\n## 分组结果\n\n"
-          "总线和接收两列按 **完整同值 / 全 FF / 部分 FF / 新旧值混合** 计数。"
-          "切分指 CPU 在第 1 至 24 块之后被 FPGA 打断。"
-          "同值多源是完整同值中的子集，表示有效块来自不同次 CPU 写入。\n\n"
-          "| 用例 | 写 / 读次数 | 发送 / 接收切分 | 总线 | 接收 | 同值多源（总线 / 接收） | 完整观察的状态数 | 最大延迟 ms |\n"
+    fputs(u8"\n## 分组结果\n\n"
+          u8"总线和接收两列按 **完整同值 / 全 FF / 部分 FF / 新旧值混合** 计数。"
+          u8"切分指 CPU 在第 1 至 24 块之后被 FPGA 打断。"
+          u8"同值多源是完整同值中的子集，表示有效块来自不同次 CPU 写入。\n\n"
+          u8"| 用例 | 写 / 读次数 | 发送 / 接收切分 | 总线 | 接收 | 同值多源（总线 / 接收） | 完整观察的状态数 | 最大延迟 ms |\n"
           "|:---|---:|---:|---:|---:|---:|---:|---:|\n", fp);
     for (size_t i = 0; i < count; ++i) {
         const Stats s = summarize(&runs[i]);
@@ -208,25 +209,25 @@ static bool write_report(const Run *runs, size_t count, const char *path)
         counts(fp, s.rx);
         fprintf(fp, " | %zu / %zu | %zu | ", s.hidden_bus, s.hidden_rx, s.observed);
         if (s.observed) fprintf(fp, "%.3f", us(s.max_delay) / 1000);
-        else fputs("—", fp);
+        else fputs(u8"—", fp);
         fputs(" |\n", fp);
     }
-    fputs("\n## 读表与调度建议\n\n"
-          "- periodic 是宏配置的基准。aligned_16ms 在 slot0 写、slot6 读。"
-          "其余 16ms 组在发送端、接收端或两端的第 7 块内触发争用。"
-          "这些对照组保持每次状态变化所需的写入次数，因此状态保持时长随周期改变。\n"
-          "- once 组只写一次。before 和 after 分别在搬运前完成写入、搬运后开始写入。"
-          "tx_07、tx_08 分别在 56、64 字节处切分，接收端在 slot6 读取。"
-          "rx_07 先读旧的 56 字节，再读新的 144 字节，10 ms 后再读。"
-          "至少观察两个集群周期才能看到跨周期的互补数据。\n"
-          "- scan 各组使用基准任务周期持续运行。编号是第一次目标搬运前完成的 8 字节块数，"
-          "tx、rx、both 分别调整发送、接收和两端初相。定向扫描不代表实际碰撞概率。\n"
-          "- 延迟从状态首次发布的任务释放时刻算到首次完整同值读取结束。"
-          "仅统计已完整读到的状态。初始空读、读清后的再次读取和末尾尚未送达的数据不能直接算作丢包。\n"
-          "- 如需每帧一致，优先同步集群时钟，留出最坏调度抖动和访问时间，"
-          "在 slot3 搬运前完成写，在 slot5 搬运后读一次。若任务必须自由运行，"
-          "可在协议中增加版本与整帧校验，验证通过才更新应用缓存，并设置超时。"
-          "仅有 64 位原子性无法保证整帧来自同一次写入。\n", fp);
+    fputs(u8"\n## 读表与调度建议\n\n"
+          u8"- periodic 是宏配置的基准。aligned_16ms 在 slot0 写、slot6 读。"
+          u8"其余 16ms 组在发送端、接收端或两端的第 7 块内触发争用。"
+          u8"这些对照组保持每次状态变化所需的写入次数，因此状态保持时长随周期改变。\n"
+          u8"- once 组只写一次。before 和 after 分别在搬运前完成写入、搬运后开始写入。"
+          u8"tx_07、tx_08 分别在 56、64 字节处切分，接收端在 slot6 读取。"
+          u8"rx_07 先读旧的 56 字节，再读新的 144 字节，10 ms 后再读。"
+          u8"至少观察两个集群周期才能看到跨周期的互补数据。\n"
+          u8"- scan 各组使用基准任务周期持续运行。编号是第一次目标搬运前完成的 8 字节块数，"
+          u8"tx、rx、both 分别调整发送、接收和两端初相。定向扫描不代表实际碰撞概率。\n"
+          u8"- 延迟从状态首次发布的任务释放时刻算到首次完整同值读取结束。"
+          u8"仅统计已完整读到的状态。初始空读、读清后的再次读取和末尾尚未送达的数据不能直接算作丢包。\n"
+          u8"- 如需每帧一致，优先同步集群时钟，留出最坏调度抖动和访问时间，"
+          u8"在 slot3 搬运前完成写，在 slot5 搬运后读一次。若任务必须自由运行，"
+          u8"可在协议中增加版本与整帧校验，验证通过才更新应用缓存，并设置超时。"
+          u8"仅有 64 位原子性无法保证整帧来自同一次写入。\n", fp);
     return finish_file(fp, path);
 }
 
