@@ -1,0 +1,51 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "TTP slot4 - 单次",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${fileDirname}/main.exe",
+            "args": [
+                "--single"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${fileDirname}",
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "D:/software/MinGW/bin/gdb.exe",
+            "preLaunchTask": "TTP slot4 - Build main.exe"
+        },
+        {
+            "name": "TTP slot4 - 批量",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${fileDirname}/main.exe",
+            "args": [
+                "--batch"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${fileDirname}",
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "D:/software/MinGW/bin/gdb.exe",
+            "preLaunchTask": "TTP slot4 - Build main.exe"
+        },
+        {
+            "name": "TTP slot4 - 无注入对照",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${fileDirname}/main.exe",
+            "args": [
+                "--single",
+                "--no-inject"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${fileDirname}",
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "D:/software/MinGW/bin/gdb.exe",
+            "preLaunchTask": "TTP slot4 - Build main.exe"
+        }
+    ]
+}

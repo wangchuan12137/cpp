@@ -4,35 +4,54 @@
 
 **先看结果**　[默认冲突注入报告](samples/single_report.md) · [25 组原子消息 CSV](samples/single_atomic.csv) · [批量报告](samples/batch_report.md) · [单次 CSV](samples/single.csv) · 压缩包内还有 `samples/batch.csv`、32 位和 64 位 Windows 可执行文件。
 
-## 在 Windows 上运行
+## 用 VS Code 的三角形运行或调试
 
-将完整 ZIP 解压到可写目录。双击 `run_demo.bat` 会完成自测、单次测试和批量测试，程序及脚本不向控制台打印，也不暂停。结果写入启动时的当前工作目录。命令行从其他目录调用时，文件也保存在那个目录。重跑会覆盖同名结果，`samples` 内的样例保持不变。
+将 ZIP 解压到可写目录，更新时替换整套源码，包括新增的 `terminal.c`。安装 Microsoft C/C++ 扩展。配置默认使用 `D:/software/MinGW/bin/gcc.exe` 和 `D:/software/MinGW/bin/gdb.exe`。如果 MinGW 装在其他地方，分别修改任务的 `command` 和调试配置的 `miDebuggerPath`。
 
-在解压目录打开 CMD 可单独运行以下命令。32 位系统将 `x64` 换成 `x86`。
+1. 在 VS Code 中打开 `ttp_slot4` 文件夹，打开并选中 `main.c`。在“运行和调试”的下拉列表中选“TTP slot4 - 单次”“TTP slot4 - 批量”或“TTP slot4 - 无注入对照”。
+2. 保持 `main.c` 为当前文件，点击右上角三角形旁的下拉箭头，选择“运行 C/C++ 文件”或“调试 C/C++ 文件”。若扩展自动选用了临时配置，可以用 `Ctrl+F5` 运行或 `F5` 调试选定的启动配置。断点可直接下在 `simulation.c` 的 `cpu_step` 或 `fpga_move`。
+3. 每次启动先执行 `preLaunchTask`，只编译 `main.c`，生成同目录的 `main.exe`。其他 C 文件已通过 `#include` 引入。运行后查看 VS Code 下方的“终端”，第一行就是结果目录。无需先运行批处理脚本。
 
-```bat
-bin\ttp_slot4_x64.exe --single
-bin\ttp_slot4_x64.exe --batch --quiet
+### 已经打开了父目录 test 的情况
+
+若工作区为 `test`，源码位于 `test\ttp_slot4`，VS Code 使用的是 `test\.vscode`。子目录里的 `.vscode` 不会自动接管父工作区。可继续使用已有的启动配置和“生成活动文件”任务。保留原有的 `preLaunchTask`、GDB 路径和其他工程配置，在已有启动配置中设置以下字段，然后切回 `main.c` 运行。
+
+```json
+{
+    "program": "${fileDirname}/main.exe",
+    "cwd": "${fileDirname}",
+    "args": ["--single"],
+    "externalConsole": false
+}
 ```
 
-安装 MinGW-w64 且 `gcc` 在 PATH 中时，可以改完 `main.c` 的宏后执行 `build.bat`。编译信息写入 `build.log`。脚本会编译并自测，生成的 `ttp_slot4.exe` 优先于包内预编译版本。手工编译也只需一个源文件，其他 .c 都由 `main.c` 直接包含，请勿再单独编译或用通配符链接。
+如希望其他工程继续按活动文件名运行，原来的 `"${fileDirname}/${fileBasenameNoExtension}.exe"` 也可保留。选中 `main.c` 时它就是 `main.exe`。另一种做法是把包内 `.vscode/launch.json` 的配置项追加到父工作区的 `configurations`，同时把 `.vscode/tasks.json` 的构建项追加到父工作区的 `tasks`。保留原有默认构建任务时将新增任务的 `isDefault` 设为 `false`。
 
-```bat
-gcc -std=c11 -O2 -Wall -Wextra -static -s main.c -o ttp_slot4.exe
-ttp_slot4.exe --self-test
-ttp_slot4.exe
-ttp_slot4.exe --batch --quiet
-```
+### 传入运行参数
 
-| 选项 | 效果 |
+在启动配置 `launch.json` 的 `args` 数组中每个参数单独写一项。构建文件 `tasks.json` 的 `args` 只传给编译器。
+
+| 启动参数 | 运行内容 |
 |---|---|
-| 无选项 | 按宏运行，默认单次并启用冲突注入 |
-| `--single` | 只运行主用例，文件名前缀为 single |
-| `--batch` | 主用例和各组对照，文件名前缀为 batch |
-| `--no-inject` | 关闭主动延时，恢复原来的 periodic 主用例。批量时保留原有的 82 组 |
-| `--quiet` | 日志只保留摘要，CSV 和报告仍然完整 |
-| `--self-test` | 只执行内置断言，结果写入 `selftest.log` |
-| `--help` | 将用法写入 `usage.txt` |
+| `[]` | 使用 `main.c` 中的宏，默认单次并注入冲突 |
+| `["--single"]` | 只运行主用例，文件名前缀为 single |
+| `["--batch"]` | 主用例和各组对照，文件名前缀为 batch |
+| `["--single", "--no-inject"]` | 关闭主动延时，运行 periodic 对照 |
+| `["--batch", "--quiet"]` | 批量运行，日志只保留摘要，终端结论、CSV 和报告仍然完整 |
+| `["--self-test"]` | 检查内置断言，终端显示通过或失败，详细结果写入 `selftest.log` |
+| `["--help"]` | 在终端显示参数说明，并保存 `usage.txt` |
+
+### 终端会显示什么
+
+运行完成后终端列出本次写入的文件和主要字段。接下来是整帧统计、25 组 uint64 的实测结论。默认单次的摘要如下。
+
+```text
+主用例 injected  读取 160 次，FULL 74，FF 51，PARTIAL 32，MIXED 3
+结论  25/25 组 uint64 均通过。忽略全 FF 后，状态可重复，变化时均加一，未见跳号、回退或组内撕裂。
+      各组都从状态 0 连续到 15。
+```
+
+若主用例存在异常，终端显示首个异常组号及其跳号、回退、两字不等次数。只有一个状态或没有有效数据的组会单列。批量模式最后还会汇总所有用例的 PASS、FAIL、NO_CHANGE、NO_DATA 数量。默认 83 个用例共 2075 组，其中 1950 组通过，125 组只观察到一个状态。文件无法写入时会提示出错的文件，程序退出码非零。重跑会覆盖当前工作目录的同名结果，包内 `samples` 为预先保存的示例。
 
 **先打开 `single_report.md`**，其中有异常帧示例、25 组检查结果和各状态的出现次数。每种模式生成四个文件。
 
@@ -41,13 +60,22 @@ ttp_slot4.exe --batch --quiet
 | `single_report.md` | `batch_report.md` | 中文报告。批量报告列出全部用例的整帧统计，展开主用例的 25 组 |
 | `single_atomic.csv` | `batch_atomic.csv` | 每个用例 25 行，逐组统计和原始、过滤后的字对序列 |
 | `single.csv` | `batch.csv` | 每次发送任务、总线发送、接收任务的时序与 50 个字 |
-| `single.log` | `batch.log` | 原控制台摘要、接收明细及运行错误。发生错误时进程退出码非零 |
+| `single.log` | `batch.log` | 运行摘要、接收明细及运行错误。发生错误时进程退出码非零 |
 
-## VS Code 编译与字符编码
+## 其他运行方式与字符编码
 
-用 VS Code 打开包含 `main.c` 的 `ttp_slot4` 文件夹，按 `Ctrl+Shift+B`。随包的 `.vscode/tasks.json` 始终编译 `main.c`，即使当前编辑的是 `output.c`。如系统 PATH 中没有 MinGW，请将任务的 `command` 改为本机 `gcc.exe` 的完整路径，JSON 中可以使用正斜杠。
+编译时可保留已有任务的 `-fexec-charset=gbk`。源文件请保存为 UTF-8。中文报告用 C11 的 `u8` 字符串保存为 UTF-8。MinGW 版直接向 Windows 控制台写入 Unicode，无需修改 PowerShell 的全局代码页。通过管道运行时，程序输出 UTF-8 字节。
 
-源文件请保存为 UTF-8。旧版报告中的微秒符号 `µ`（U+00B5）无法用 GBK 表示，GCC 可能在整段字符串的末行报 `converting to execution character set`。本版用 ASCII 的 `us` 表示微秒，并使用 C11 的 `u8` 字符串保持中文 Markdown 报告为 UTF-8。已有项目可以保留 `-fexec-charset=gbk`。升级时请更新全部源码，包括新增的 `atomic_stats.c`，避免混用旧版文件或旧 EXE。
+在 PowerShell 中也可以直接编译和传参。需将 gcc 加入 PATH，或指定 gcc.exe 的完整路径。
+
+```powershell
+gcc -std=c11 -g -Wall -Wextra main.c -o main.exe
+.\main.exe --help
+.\main.exe --single
+.\main.exe --batch --quiet
+```
+
+`build.bat` 使用 PATH 中的 gcc 生成 `main.exe` 并自测，编译信息写入 `build.log`。`run_demo.bat` 依次运行自测、单次和批量，优先用已有的 `main.exe`，否则按系统架构使用包内的 `bin\ttp_slot4_x64.exe` 或 `bin\ttp_slot4_x86.exe`。更换源码后请重新编译。命令行和脚本均将结果写到启动时的当前工作目录。
 
 ## 默认运行能观察到什么
 
@@ -169,6 +197,6 @@ once.exe --single --no-inject
 python tests\check_csv.py single.csv batch.csv
 ```
 
-检查结果写到当前目录的 `check_csv.log`。
+检查结果写到当前目录的 `check_csv.log`。在已安装 gcc 和 Python 3 的环境中还可运行 `python tests\check_terminal.py`，它在临时目录中核对启动配置、单次和批量摘要、跳号、无数据、无变化与文件写入失败的处理。
 
-本包使用 MinGW-w64 GCC 14.2 编译 x86 和 x64 两版。x64 版通过 Wine 10 的自测和批处理运行，输出与 Linux GCC 版本逐行一致（忽略换行差异）。Linux 版另通过 AddressSanitizer 和 UndefinedBehaviorSanitizer。x86 版已检查可执行格式及依赖，未运行。未在原生 Windows、实际 RTOS 或 TTP 硬件上联调。
+本包使用 MinGW-w64 GCC 14.2 编译 x86 和 x64 两版。x64 版通过 Wine 10 的自测和批处理运行，输出与 Linux GCC 版本逐行一致（忽略换行差异）。Linux 版另通过 AddressSanitizer 和 UndefinedBehaviorSanitizer。x86 版已检查可执行格式及依赖，未运行。未在原生 Windows VS Code、实际 RTOS 或 TTP 硬件上联调。

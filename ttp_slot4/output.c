@@ -274,13 +274,30 @@ static bool write_report(const Run *runs, size_t count, const char *path)
     return finish_file(fp, path);
 }
 
+#include "terminal.c"
+
 static bool output_results(const Run *runs, size_t count, bool batch, bool print_rx, FILE *log)
 {
     const char *csv = batch ? "batch.csv" : "single.csv";
     const char *atomic = batch ? "batch_atomic.csv" : "single_atomic.csv";
     const char *report = batch ? "batch_report.md" : "single_report.md";
-    if (!write_csv(runs, count, csv) || !write_atomic_csv(runs, count, atomic) ||
-        !write_report(runs, count, report)) return false;
+    if (!write_csv(runs, count, csv)) {
+        terminal(u8"写入 %s 失败。\n", csv);
+        return false;
+    }
+    terminal(u8"\n[TTP slot4] %s测试，%zu 个用例。已更新以下文件\n",
+             batch ? u8"批量" : u8"单次", count);
+    terminal(u8"  %s  case、event、cluster、slot、time_us、cut_blocks、kind、w00 至 w49\n", csv);
+    if (!write_atomic_csv(runs, count, atomic)) {
+        terminal(u8"写入 %s 失败。\n", atomic);
+        return false;
+    }
+    terminal(u8"  %s  group、有效值 valid、空读 ff、字对异常 torn、跳号 gaps、回退 backwards、result、有效序列 valid_runs\n", atomic);
+    if (!write_report(runs, count, report)) {
+        terminal(u8"写入 %s 失败。\n", report);
+        return false;
+    }
+    terminal(u8"  %s  整帧分类、收发切分、状态延迟、25 组检查结果及各状态次数\n", report);
     const Stats s = summarize(&runs[0]);
     fprintf(log, "%s RX: %zu reads, FULL=%zu FF=%zu PARTIAL=%zu MIXED=%zu\n",
             runs[0].cfg.name, s.reads, s.rx[FULL], s.rx[FF], s.rx[PARTIAL], s.rx[MIXED]);

@@ -2,27 +2,35 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "TTP slot4 - Build main.c",
-            "type": "process",
-            "command": "gcc.exe",
+            "label": "TTP slot4 - Build main.exe",
+            "type": "cppbuild",
+            "command": "D:/software/MinGW/bin/gcc.exe",
             "args": [
                 "-std=c11",
                 "-g",
+                "-O0",
                 "-Wall",
                 "-Wextra",
                 "-finput-charset=UTF-8",
                 "-fexec-charset=UTF-8",
-                "main.c",
+                "${fileDirname}/main.c",
                 "-o",
-                "ttp_slot4.exe"
+                "${fileDirname}/main.exe"
             ],
             "options": {
-                "cwd": "${workspaceFolder}"
+                "cwd": "${fileDirname}"
             },
-            "problemMatcher": ["$gcc"],
+            "problemMatcher": [
+                "$gcc"
+            ],
             "group": {
                 "kind": "build",
                 "isDefault": true
+            },
+            "presentation": {
+                "reveal": "silent",
+                "panel": "dedicated",
+                "showReuseMessage": false
             }
         }
     ]

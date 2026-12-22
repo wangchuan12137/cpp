@@ -1,5 +1,5 @@
 /*
- * MinGW-w64: gcc -std=c11 -O2 -Wall -Wextra main.c -o ttp_slot4.exe
+ * MinGW-w64: gcc -std=c11 -O2 -Wall -Wextra main.c -o main.exe
  * 只编译本文件。宏也可以通过 gcc -D... 覆盖。
  */
 #ifndef TEST_CLUSTERS
@@ -73,18 +73,37 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--help")) help = true;
         else invalid = true;
     }
-    /* 所有诊断及原来的控制台记录写到当前工作目录。 */
+    /* 详细诊断留在文件，终端通过 stdout 单独输出简短结果。 */
     const char *path = help || invalid ? "usage.txt" : test ? "selftest.log" :
                        batch ? "batch.log" : "single.log";
+    show_directory();
     FILE *log = freopen(path, "w", stderr);
-    if (!log) return EXIT_FAILURE;
+    if (!log) {
+        terminal(u8"无法写入 %s，请检查当前目录权限或文件占用。\n", path);
+        return EXIT_FAILURE;
+    }
     if (help || invalid) {
-        fputs("Usage: ttp_slot4 [--single|--batch] [--no-inject] [--quiet] [--self-test]\n", log);
-        return (fclose(log) != 0 || invalid) ? EXIT_FAILURE : EXIT_SUCCESS;
+        const char *usage =
+            u8"main.exe [--single|--batch] [--no-inject] [--quiet] [--self-test] [--help]\n"
+            u8"  --single      单次测试，结果写入 single 系列文件\n"
+            u8"  --batch       批量测试，结果写入 batch 系列文件\n"
+            u8"  --no-inject   关闭主动冲突注入\n"
+            u8"  --quiet       日志省略逐帧数据，终端仍显示结论\n"
+            u8"  --self-test   运行内置测试，写入 selftest.log\n"
+            u8"  --help        显示用法并写入 usage.txt\n";
+        if (invalid) terminal(u8"存在无法识别的参数，未启动仿真。\n");
+        terminal("%s", usage);
+        fputs(usage, log);
+        if (!close_log(log, path)) return EXIT_FAILURE;
+        terminal(u8"已更新 %s，包含命令格式和参数说明。\n", path);
+        return invalid ? EXIT_FAILURE : EXIT_SUCCESS;
     }
     if (test) {
         bool passed = self_test();
-        return (fclose(log) == 0 && passed) ? EXIT_SUCCESS : EXIT_FAILURE;
+        if (!close_log(log, path)) return EXIT_FAILURE;
+        terminal(u8"已更新 %s，记录仲裁、读清除、跨帧和原子统计的自测结果。\n", path);
+        terminal(passed ? u8"结论  内置自测通过。\n" : u8"结论  自测失败，请查看日志中的失败条件和行号。\n");
+        return passed ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
     Run runs[MAX_RUNS] = {0};
@@ -100,8 +119,14 @@ int main(int argc, char **argv)
         }
     }
     if (ok) ok = output_results(runs, count, batch, print_rx, log);
+    if (!close_log(log, path)) ok = false;
+    if (ok) {
+        terminal(u8"  %s  读取统计、结果文件名%s\n", path,
+                 print_rx ? u8"、每次读取的时间、slot、切点、分类和 50 个字" : u8"（已省略逐次读取明细）");
+        conclusions(runs, count);
+    } else {
+        terminal(u8"本次运行未完整输出，不能判定通过。请检查 %s 和文件占用情况。\n", path);
+    }
     for (size_t i = 0; i < count; ++i) free(runs[i].rows);
-    if (ferror(log)) ok = false;
-    if (fclose(log) != 0) ok = false;
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
